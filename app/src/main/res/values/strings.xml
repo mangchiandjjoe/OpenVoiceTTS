@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenVoice TTS</string>
+    <string name="tts_service_label">OpenVoice TTS 엔진</string>
+    <string name="sample_text_ko">안녕하세요. 오픈보이스 음성 합성 엔진 테스트 문장입니다. 한국어와 영어를 자연스럽게 읽어 드립니다.</string>
+    <string name="sample_text_en">Hello! This is a sample of the OpenVoice offline text-to-speech engine for Android.</string>
+</resources>
