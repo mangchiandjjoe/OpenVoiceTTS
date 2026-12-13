@@ -28,6 +28,7 @@ import kotlin.math.roundToInt
 fun AdvancedSettingsScreen(
     uiState: TtsUiState,
     onToggleCombineSystemRatePitch: (Boolean) -> Unit,
+    onTogglePreferControlPanelVoice: (Boolean) -> Unit,
     onToggleAutoDetectMixedLanguage: (Boolean) -> Unit,
     onNumThreadsChange: (Int) -> Unit,
     onSupertonicStepsChange: (Int) -> Unit,
@@ -52,6 +53,15 @@ fun AdvancedSettingsScreen(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
+
+                SwitchSettingRow(
+                    title = "제어판 음성·화자 즉시 우선 적용",
+                    subtitle = "켜짐: 다른 앱(문 리더 등)이 연결 시점의 이전 화자 이름을 계속 보내더라도 제어판에서 변경한 모델과 화자가 다음 문장부터 즉시 적용됩니다.",
+                    checked = settings.preferControlPanelVoice,
+                    onCheckedChange = onTogglePreferControlPanelVoice,
+                )
+
+                HorizontalDivider()
 
                 SwitchSettingRow(
                     title = "안드로이드 시스템 속도·피치와 연동",

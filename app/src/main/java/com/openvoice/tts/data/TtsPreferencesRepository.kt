@@ -13,9 +13,18 @@ import com.openvoice.tts.model.SpeakerPreset
 import com.openvoice.tts.model.TtsEngineType
 import com.openvoice.tts.model.TtsLanguage
 import com.openvoice.tts.model.TtsModelSpec
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -31,6 +40,7 @@ data class TtsSettings(
     val volumeGain: Float = 1.0f,
     val interSentencePauseMs: Int = 70,
     val combineWithSystemRatePitch: Boolean = true,
+    val preferControlPanelVoice: Boolean = true,
     val autoDetectMixedLanguage: Boolean = true,
     val numThreads: Int = 2,
     val supertonicSteps: Int = 5,
@@ -59,14 +69,147 @@ class TtsPreferencesRepository(private val context: Context) {
         val VOLUME_GAIN = floatPreferencesKey("volume_gain")
         val INTER_SENTENCE_PAUSE_MS = intPreferencesKey("inter_sentence_pause_ms")
         val COMBINE_SYSTEM_RATE_PITCH = booleanPreferencesKey("combine_system_rate_pitch")
+        val PREFER_CONTROL_PANEL_VOICE = booleanPreferencesKey("prefer_control_panel_voice")
         val AUTO_DETECT_MIXED_LANG = booleanPreferencesKey("auto_detect_mixed_lang")
         val NUM_THREADS = intPreferencesKey("num_threads")
         val SUPERTONIC_STEPS = intPreferencesKey("supertonic_steps")
         val CUSTOM_MODELS_JSON = stringPreferencesKey("custom_models_json")
     }
 
-    val settingsFlow: Flow<TtsSettings> = context.ttsDataStore.data.map { prefs ->
-        TtsSettings(
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val initLock = Any()
+
+    @Volatile
+    private var initialized = false
+
+    private val _liveSettings = MutableStateFlow(TtsSettings())
+    val settingsFlow: StateFlow<TtsSettings> = _liveSettings.asStateFlow()
+
+    private val persistSignal = Channel<Unit>(Channel.CONFLATED)
+
+    init {
+        repoScope.launch {
+            ensureInitialized()
+        }
+        repoScope.launch {
+            for (signal in persistSignal) {
+                // Coalesce rapid slider drags into a single atomic DataStore write
+                delay(80)
+                while (persistSignal.tryReceive().isSuccess) {
+                    // drain pending signals
+                }
+                val snapshot = _liveSettings.value
+                writeToDataStore(snapshot)
+            }
+        }
+    }
+
+    fun getSnapshotSync(): TtsSettings {
+        ensureInitialized()
+        return _liveSettings.value
+    }
+
+    suspend fun getSnapshot(): TtsSettings = getSnapshotSync()
+
+    fun setActiveModel(language: TtsLanguage, modelId: String, speakerId: Int = 0) {
+        updateSettings { current ->
+            when (language) {
+                TtsLanguage.KO -> current.copy(koModelId = modelId, koSpeakerId = speakerId)
+                TtsLanguage.EN -> current.copy(enModelId = modelId, enSpeakerId = speakerId)
+            }
+        }
+    }
+
+    fun setSpeakerId(language: TtsLanguage, speakerId: Int) {
+        updateSettings { current ->
+            when (language) {
+                TtsLanguage.KO -> current.copy(koSpeakerId = speakerId)
+                TtsLanguage.EN -> current.copy(enSpeakerId = speakerId)
+            }
+        }
+    }
+
+    fun setSpeechRate(rate: Float) {
+        updateSettings { it.copy(speechRate = rate.coerceIn(0.5f, 2.5f)) }
+    }
+
+    fun setPitch(pitch: Float) {
+        updateSettings { it.copy(pitch = pitch.coerceIn(0.5f, 2.0f)) }
+    }
+
+    fun setVolumeGain(gain: Float) {
+        updateSettings { it.copy(volumeGain = gain.coerceIn(0.2f, 1.5f)) }
+    }
+
+    fun setInterSentencePauseMs(pauseMs: Int) {
+        updateSettings { it.copy(interSentencePauseMs = pauseMs.coerceIn(0, 800)) }
+    }
+
+    fun resetAudioControls() {
+        updateSettings {
+            it.copy(
+                speechRate = 1.0f,
+                pitch = 1.0f,
+                volumeGain = 1.0f,
+                interSentencePauseMs = 70,
+            )
+        }
+    }
+
+    fun setCombineWithSystemRatePitch(enabled: Boolean) {
+        updateSettings { it.copy(combineWithSystemRatePitch = enabled) }
+    }
+
+    fun setPreferControlPanelVoice(enabled: Boolean) {
+        updateSettings { it.copy(preferControlPanelVoice = enabled) }
+    }
+
+    fun setAutoDetectMixedLanguage(enabled: Boolean) {
+        updateSettings { it.copy(autoDetectMixedLanguage = enabled) }
+    }
+
+    fun setNumThreads(threads: Int) {
+        updateSettings { it.copy(numThreads = threads.coerceIn(1, 4)) }
+    }
+
+    fun setSupertonicSteps(steps: Int) {
+        updateSettings { it.copy(supertonicSteps = steps.coerceIn(2, 10)) }
+    }
+
+    fun addCustomModel(spec: TtsModelSpec) {
+        updateSettings { current ->
+            val filtered = current.customModels.filterNot { it.id == spec.id }
+            current.copy(customModels = filtered + spec)
+        }
+    }
+
+    fun removeCustomModel(modelId: String) {
+        updateSettings { current ->
+            current.copy(customModels = current.customModels.filterNot { it.id == modelId })
+        }
+    }
+
+    private inline fun updateSettings(crossinline transform: (TtsSettings) -> TtsSettings) {
+        ensureInitialized()
+        _liveSettings.update { transform(it) }
+        persistSignal.trySend(Unit)
+    }
+
+    private fun ensureInitialized() {
+        if (initialized) return
+        synchronized(initLock) {
+            if (initialized) return
+            val loaded = runBlocking(Dispatchers.IO) {
+                runCatching { mapPreferences(context.ttsDataStore.data.first()) }
+                    .getOrDefault(TtsSettings())
+            }
+            _liveSettings.value = loaded
+            initialized = true
+        }
+    }
+
+    private fun mapPreferences(prefs: Preferences): TtsSettings {
+        return TtsSettings(
             koModelId = prefs[Keys.KO_MODEL_ID] ?: "supertonic-3-multilingual-int8",
             koSpeakerId = prefs[Keys.KO_SPEAKER_ID] ?: 0,
             enModelId = prefs[Keys.EN_MODEL_ID] ?: "supertonic-3-multilingual-int8",
@@ -76,6 +219,7 @@ class TtsPreferencesRepository(private val context: Context) {
             volumeGain = (prefs[Keys.VOLUME_GAIN] ?: 1.0f).coerceIn(0.2f, 1.5f),
             interSentencePauseMs = (prefs[Keys.INTER_SENTENCE_PAUSE_MS] ?: 70).coerceIn(0, 800),
             combineWithSystemRatePitch = prefs[Keys.COMBINE_SYSTEM_RATE_PITCH] ?: true,
+            preferControlPanelVoice = prefs[Keys.PREFER_CONTROL_PANEL_VOICE] ?: true,
             autoDetectMixedLanguage = prefs[Keys.AUTO_DETECT_MIXED_LANG] ?: true,
             numThreads = (prefs[Keys.NUM_THREADS] ?: 2).coerceIn(1, 4),
             supertonicSteps = (prefs[Keys.SUPERTONIC_STEPS] ?: 5).coerceIn(2, 10),
@@ -83,84 +227,22 @@ class TtsPreferencesRepository(private val context: Context) {
         )
     }
 
-    suspend fun getSnapshot(): TtsSettings = settingsFlow.first()
-
-    suspend fun setActiveModel(language: TtsLanguage, modelId: String, speakerId: Int = 0) {
+    private suspend fun writeToDataStore(settings: TtsSettings) {
         context.ttsDataStore.edit { prefs ->
-            when (language) {
-                TtsLanguage.KO -> {
-                    prefs[Keys.KO_MODEL_ID] = modelId
-                    prefs[Keys.KO_SPEAKER_ID] = speakerId
-                }
-                TtsLanguage.EN -> {
-                    prefs[Keys.EN_MODEL_ID] = modelId
-                    prefs[Keys.EN_SPEAKER_ID] = speakerId
-                }
-            }
-        }
-    }
-
-    suspend fun setSpeakerId(language: TtsLanguage, speakerId: Int) {
-        context.ttsDataStore.edit { prefs ->
-            when (language) {
-                TtsLanguage.KO -> prefs[Keys.KO_SPEAKER_ID] = speakerId
-                TtsLanguage.EN -> prefs[Keys.EN_SPEAKER_ID] = speakerId
-            }
-        }
-    }
-
-    suspend fun setSpeechRate(rate: Float) {
-        context.ttsDataStore.edit { it[Keys.SPEECH_RATE] = rate.coerceIn(0.5f, 2.5f) }
-    }
-
-    suspend fun setPitch(pitch: Float) {
-        context.ttsDataStore.edit { it[Keys.PITCH] = pitch.coerceIn(0.5f, 2.0f) }
-    }
-
-    suspend fun setVolumeGain(gain: Float) {
-        context.ttsDataStore.edit { it[Keys.VOLUME_GAIN] = gain.coerceIn(0.2f, 1.5f) }
-    }
-
-    suspend fun setInterSentencePauseMs(pauseMs: Int) {
-        context.ttsDataStore.edit { it[Keys.INTER_SENTENCE_PAUSE_MS] = pauseMs.coerceIn(0, 800) }
-    }
-
-    suspend fun resetAudioControls() {
-        context.ttsDataStore.edit {
-            it[Keys.SPEECH_RATE] = 1.0f
-            it[Keys.PITCH] = 1.0f
-            it[Keys.VOLUME_GAIN] = 1.0f
-            it[Keys.INTER_SENTENCE_PAUSE_MS] = 70
-        }
-    }
-
-    suspend fun setCombineWithSystemRatePitch(enabled: Boolean) {
-        context.ttsDataStore.edit { it[Keys.COMBINE_SYSTEM_RATE_PITCH] = enabled }
-    }
-
-    suspend fun setAutoDetectMixedLanguage(enabled: Boolean) {
-        context.ttsDataStore.edit { it[Keys.AUTO_DETECT_MIXED_LANG] = enabled }
-    }
-
-    suspend fun setNumThreads(threads: Int) {
-        context.ttsDataStore.edit { it[Keys.NUM_THREADS] = threads.coerceIn(1, 4) }
-    }
-
-    suspend fun setSupertonicSteps(steps: Int) {
-        context.ttsDataStore.edit { it[Keys.SUPERTONIC_STEPS] = steps.coerceIn(2, 10) }
-    }
-
-    suspend fun addCustomModel(spec: TtsModelSpec) {
-        context.ttsDataStore.edit { prefs ->
-            val current = decodeCustomModels(prefs[Keys.CUSTOM_MODELS_JSON]).filterNot { it.id == spec.id }
-            prefs[Keys.CUSTOM_MODELS_JSON] = encodeCustomModels(current + spec)
-        }
-    }
-
-    suspend fun removeCustomModel(modelId: String) {
-        context.ttsDataStore.edit { prefs ->
-            val current = decodeCustomModels(prefs[Keys.CUSTOM_MODELS_JSON]).filterNot { it.id == modelId }
-            prefs[Keys.CUSTOM_MODELS_JSON] = encodeCustomModels(current)
+            prefs[Keys.KO_MODEL_ID] = settings.koModelId
+            prefs[Keys.KO_SPEAKER_ID] = settings.koSpeakerId
+            prefs[Keys.EN_MODEL_ID] = settings.enModelId
+            prefs[Keys.EN_SPEAKER_ID] = settings.enSpeakerId
+            prefs[Keys.SPEECH_RATE] = settings.speechRate
+            prefs[Keys.PITCH] = settings.pitch
+            prefs[Keys.VOLUME_GAIN] = settings.volumeGain
+            prefs[Keys.INTER_SENTENCE_PAUSE_MS] = settings.interSentencePauseMs
+            prefs[Keys.COMBINE_SYSTEM_RATE_PITCH] = settings.combineWithSystemRatePitch
+            prefs[Keys.PREFER_CONTROL_PANEL_VOICE] = settings.preferControlPanelVoice
+            prefs[Keys.AUTO_DETECT_MIXED_LANG] = settings.autoDetectMixedLanguage
+            prefs[Keys.NUM_THREADS] = settings.numThreads
+            prefs[Keys.SUPERTONIC_STEPS] = settings.supertonicSteps
+            prefs[Keys.CUSTOM_MODELS_JSON] = encodeCustomModels(settings.customModels)
         }
     }
 

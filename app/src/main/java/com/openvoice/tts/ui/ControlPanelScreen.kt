@@ -123,8 +123,14 @@ fun ControlPanelScreen(
                     installedModels = uiState.installedModelsFor(TtsLanguage.KO),
                     activeModel = uiState.activeModelFor(TtsLanguage.KO),
                     activeSpeakerId = uiState.settings.koSpeakerId,
-                    onSelectModel = { model -> onSelectModel(TtsLanguage.KO, model.id, 0) },
-                    onSelectSpeaker = { sid -> onSelectSpeaker(TtsLanguage.KO, sid) },
+                    onSelectModel = { model ->
+                        onSelectModel(TtsLanguage.KO, model.id, 0)
+                        if (uiState.isSpeakingPreview) onPlayPreview(previewText)
+                    },
+                    onSelectSpeaker = { sid ->
+                        onSelectSpeaker(TtsLanguage.KO, sid)
+                        if (uiState.isSpeakingPreview) onPlayPreview(previewText)
+                    },
                     onNavigateToModels = onNavigateToModels,
                 )
 
@@ -135,8 +141,14 @@ fun ControlPanelScreen(
                     installedModels = uiState.installedModelsFor(TtsLanguage.EN),
                     activeModel = uiState.activeModelFor(TtsLanguage.EN),
                     activeSpeakerId = uiState.settings.enSpeakerId,
-                    onSelectModel = { model -> onSelectModel(TtsLanguage.EN, model.id, 0) },
-                    onSelectSpeaker = { sid -> onSelectSpeaker(TtsLanguage.EN, sid) },
+                    onSelectModel = { model ->
+                        onSelectModel(TtsLanguage.EN, model.id, 0)
+                        if (uiState.isSpeakingPreview) onPlayPreview(previewText)
+                    },
+                    onSelectSpeaker = { sid ->
+                        onSelectSpeaker(TtsLanguage.EN, sid)
+                        if (uiState.isSpeakingPreview) onPlayPreview(previewText)
+                    },
                     onNavigateToModels = onNavigateToModels,
                 )
             }
@@ -182,6 +194,9 @@ fun ControlPanelScreen(
                     value = uiState.settings.speechRate,
                     valueRange = 0.5f..2.5f,
                     onValueChange = onSpeedChange,
+                    onValueChangeFinished = {
+                        if (uiState.isSpeakingPreview) onPlayPreview(previewText)
+                    },
                 )
 
                 ControlSliderRow(
@@ -191,6 +206,9 @@ fun ControlPanelScreen(
                     value = uiState.settings.pitch,
                     valueRange = 0.5f..2.0f,
                     onValueChange = onPitchChange,
+                    onValueChangeFinished = {
+                        if (uiState.isSpeakingPreview) onPlayPreview(previewText)
+                    },
                 )
 
                 ControlSliderRow(
@@ -200,6 +218,9 @@ fun ControlPanelScreen(
                     value = uiState.settings.volumeGain,
                     valueRange = 0.2f..1.5f,
                     onValueChange = onVolumeChange,
+                    onValueChangeFinished = {
+                        if (uiState.isSpeakingPreview) onPlayPreview(previewText)
+                    },
                 )
 
                 HorizontalDivider()
@@ -207,6 +228,9 @@ fun ControlPanelScreen(
                 InterSentencePauseSelector(
                     pauseMs = uiState.settings.interSentencePauseMs,
                     onPauseChange = onInterSentencePauseChange,
+                    onChangeFinished = {
+                        if (uiState.isSpeakingPreview) onPlayPreview(previewText)
+                    },
                 )
             }
         }
@@ -482,6 +506,7 @@ private fun ControlSliderRow(
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -510,9 +535,10 @@ private fun ControlSliderRow(
         Slider(
             value = value,
             onValueChange = { raw ->
-                val stepped = (raw * 20f).toInt() / 20f
+                val stepped = (raw * 20f).roundToInt() / 20f
                 onValueChange(stepped.coerceIn(valueRange.start, valueRange.endInclusive))
             },
+            onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
         )
     }
@@ -523,6 +549,7 @@ private fun ControlSliderRow(
 private fun InterSentencePauseSelector(
     pauseMs: Int,
     onPauseChange: (Int) -> Unit,
+    onChangeFinished: () -> Unit = {},
 ) {
     val presets = listOf(
         0 to "없음 (0ms)",
@@ -563,6 +590,7 @@ private fun InterSentencePauseSelector(
                 val stepped = ((raw / 10f).roundToInt() * 10).coerceIn(0, 800)
                 onPauseChange(stepped)
             },
+            onValueChangeFinished = onChangeFinished,
             valueRange = 0f..800f,
         )
 
@@ -573,7 +601,10 @@ private fun InterSentencePauseSelector(
             presets.forEach { (ms, label) ->
                 FilterChip(
                     selected = pauseMs == ms,
-                    onClick = { onPauseChange(ms) },
+                    onClick = {
+                        onPauseChange(ms)
+                        onChangeFinished()
+                    },
                     label = { Text(label) },
                 )
             }

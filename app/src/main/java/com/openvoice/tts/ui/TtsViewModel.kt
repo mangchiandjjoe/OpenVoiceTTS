@@ -77,8 +77,8 @@ class TtsViewModel(application: Application) : AndroidViewModel(application) {
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = TtsUiState(),
+        started = SharingStarted.Eagerly,
+        initialValue = TtsUiState(settings = prefs.getSnapshotSync()),
     )
 
     init {
@@ -94,51 +94,51 @@ class TtsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setActiveModel(language: TtsLanguage, modelId: String, speakerId: Int = 0) {
-        viewModelScope.launch {
-            prefs.setActiveModel(language, modelId, speakerId)
-        }
+        prefs.setActiveModel(language, modelId, speakerId)
     }
 
     fun setSpeakerId(language: TtsLanguage, speakerId: Int) {
-        viewModelScope.launch {
-            prefs.setSpeakerId(language, speakerId)
-        }
+        prefs.setSpeakerId(language, speakerId)
     }
 
     fun setSpeechRate(rate: Float) {
-        viewModelScope.launch { prefs.setSpeechRate(rate) }
+        prefs.setSpeechRate(rate)
     }
 
     fun setPitch(pitch: Float) {
-        viewModelScope.launch { prefs.setPitch(pitch) }
+        prefs.setPitch(pitch)
     }
 
     fun setVolumeGain(gain: Float) {
-        viewModelScope.launch { prefs.setVolumeGain(gain) }
+        prefs.setVolumeGain(gain)
     }
 
     fun setInterSentencePauseMs(pauseMs: Int) {
-        viewModelScope.launch { prefs.setInterSentencePauseMs(pauseMs) }
+        prefs.setInterSentencePauseMs(pauseMs)
     }
 
     fun resetAudioControls() {
-        viewModelScope.launch { prefs.resetAudioControls() }
+        prefs.resetAudioControls()
     }
 
     fun setCombineWithSystemRatePitch(enabled: Boolean) {
-        viewModelScope.launch { prefs.setCombineWithSystemRatePitch(enabled) }
+        prefs.setCombineWithSystemRatePitch(enabled)
+    }
+
+    fun setPreferControlPanelVoice(enabled: Boolean) {
+        prefs.setPreferControlPanelVoice(enabled)
     }
 
     fun setAutoDetectMixedLanguage(enabled: Boolean) {
-        viewModelScope.launch { prefs.setAutoDetectMixedLanguage(enabled) }
+        prefs.setAutoDetectMixedLanguage(enabled)
     }
 
     fun setNumThreads(threads: Int) {
-        viewModelScope.launch { prefs.setNumThreads(threads) }
+        prefs.setNumThreads(threads)
     }
 
     fun setSupertonicSteps(steps: Int) {
-        viewModelScope.launch { prefs.setSupertonicSteps(steps) }
+        prefs.setSupertonicSteps(steps)
     }
 
     fun downloadModel(spec: TtsModelSpec) {
@@ -209,12 +209,13 @@ class TtsViewModel(application: Application) : AndroidViewModel(application) {
     fun playPreview(text: String, forcedLanguage: TtsLanguage? = null) {
         stopPreview()
         previewMessage.value = null
+        val snapshot = prefs.getSnapshotSync()
         previewJob = viewModelScope.launch {
             isSpeakingPreview.value = true
             try {
                 previewPlayer.speak(
                     text = text,
-                    settings = uiState.value.settings,
+                    settings = snapshot,
                     forcedLanguage = forcedLanguage,
                     onError = { err -> previewMessage.value = err },
                 )

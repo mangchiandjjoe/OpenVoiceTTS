@@ -166,6 +166,7 @@ private fun OpenVoiceAppScaffold(
                 else -> AdvancedSettingsScreen(
                     uiState = uiState,
                     onToggleCombineSystemRatePitch = viewModel::setCombineWithSystemRatePitch,
+                    onTogglePreferControlPanelVoice = viewModel::setPreferControlPanelVoice,
                     onToggleAutoDetectMixedLanguage = viewModel::setAutoDetectMixedLanguage,
                     onNumThreadsChange = viewModel::setNumThreads,
                     onSupertonicStepsChange = viewModel::setSupertonicSteps,

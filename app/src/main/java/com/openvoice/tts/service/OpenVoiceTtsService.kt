@@ -16,7 +16,6 @@ import com.openvoice.tts.model.TtsEngineType
 import com.openvoice.tts.model.TtsLanguage
 import com.openvoice.tts.model.TtsModelCatalog
 import com.openvoice.tts.model.TtsModelSpec
-import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -38,7 +37,7 @@ class OpenVoiceTtsService : TextToSpeechService() {
 
     override fun onIsLanguageAvailable(lang: String?, country: String?, variant: String?): Int {
         val ttsLang = TtsLanguage.fromCode(lang) ?: return TextToSpeech.LANG_NOT_SUPPORTED
-        val settings = runBlocking { app.preferencesRepository.getSnapshot() }
+        val settings = app.preferencesRepository.getSnapshotSync()
         val installed = app.modelDownloadManager.resolveInstalledModelForLanguage(
             language = ttsLang,
             preferredModelId = settings.activeModelId(ttsLang),
@@ -77,7 +76,7 @@ class OpenVoiceTtsService : TextToSpeechService() {
         currentLanguage = ttsLang
         requestedVoiceName = null
 
-        val settings = runBlocking { app.preferencesRepository.getSnapshot() }
+        val settings = app.preferencesRepository.getSnapshotSync()
         val spec = app.modelDownloadManager.resolveInstalledModelForLanguage(
             language = ttsLang,
             preferredModelId = settings.activeModelId(ttsLang),
@@ -99,7 +98,7 @@ class OpenVoiceTtsService : TextToSpeechService() {
 
     override fun onGetVoices(): List<Voice> {
         app.modelDownloadManager.refreshInstalledModels()
-        val settings = runBlocking { app.preferencesRepository.getSnapshot() }
+        val settings = app.preferencesRepository.getSnapshotSync()
         val installedModels = app.modelDownloadManager.getInstalledModels(settings.customModels)
 
         val voices = mutableListOf<Voice>()
@@ -128,7 +127,7 @@ class OpenVoiceTtsService : TextToSpeechService() {
         if (voiceName.isNullOrBlank()) return TextToSpeech.ERROR
         val parsed = TtsModelSpec.parseVoiceName(voiceName) ?: return TextToSpeech.ERROR
         val (lang, modelId, _) = parsed
-        val settings = runBlocking { app.preferencesRepository.getSnapshot() }
+        val settings = app.preferencesRepository.getSnapshotSync()
         val spec = TtsModelCatalog.findById(modelId, settings.customModels) ?: return TextToSpeech.ERROR
         return if (spec.supports(lang) && app.modelDownloadManager.isModelInstalled(spec.id)) {
             TextToSpeech.SUCCESS
@@ -141,18 +140,26 @@ class OpenVoiceTtsService : TextToSpeechService() {
         if (voiceName.isNullOrBlank()) return TextToSpeech.ERROR
         val parsed = TtsModelSpec.parseVoiceName(voiceName) ?: return TextToSpeech.ERROR
         val (lang, modelId, _) = parsed
-        val settings = runBlocking { app.preferencesRepository.getSnapshot() }
-        val spec = TtsModelCatalog.findById(modelId, settings.customModels) ?: return TextToSpeech.ERROR
-        if (!spec.supports(lang) || !app.modelDownloadManager.isModelInstalled(spec.id)) {
+        val settings = app.preferencesRepository.getSnapshotSync()
+        val targetSpec = if (settings.preferControlPanelVoice) {
+            app.modelDownloadManager.resolveInstalledModelForLanguage(
+                language = lang,
+                preferredModelId = settings.activeModelId(lang),
+                customModels = settings.customModels,
+            )
+        } else {
+            TtsModelCatalog.findById(modelId, settings.customModels)
+        } ?: return TextToSpeech.ERROR
+        if (!targetSpec.supports(lang) || !app.modelDownloadManager.isModelInstalled(targetSpec.id)) {
             return TextToSpeech.ERROR
         }
 
         currentLanguage = lang
-        requestedVoiceName = voiceName
+        requestedVoiceName = if (settings.preferControlPanelVoice) null else voiceName
         return try {
             app.sherpaTtsEngine.ensureLoaded(
-                spec = spec,
-                modelDir = app.modelDownloadManager.getModelDir(spec.id),
+                spec = targetSpec,
+                modelDir = app.modelDownloadManager.getModelDir(targetSpec.id),
                 numThreads = settings.numThreads,
             )
             TextToSpeech.SUCCESS
@@ -164,7 +171,7 @@ class OpenVoiceTtsService : TextToSpeechService() {
 
     override fun onGetDefaultVoiceNameFor(lang: String?, country: String?, variant: String?): String? {
         val ttsLang = TtsLanguage.fromCode(lang) ?: return null
-        val settings = runBlocking { app.preferencesRepository.getSnapshot() }
+        val settings = app.preferencesRepository.getSnapshotSync()
         val spec = app.modelDownloadManager.resolveInstalledModelForLanguage(
             language = ttsLang,
             preferredModelId = settings.activeModelId(ttsLang),
@@ -196,9 +203,12 @@ class OpenVoiceTtsService : TextToSpeechService() {
             return
         }
 
-        val settings = runBlocking { app.preferencesRepository.getSnapshot() }
-        val requestVoiceParsed = (request.voiceName ?: requestedVoiceName)
-            ?.let { TtsModelSpec.parseVoiceName(it) }
+        val settings = app.preferencesRepository.getSnapshotSync()
+        val requestVoiceParsed = if (settings.preferControlPanelVoice) {
+            null
+        } else {
+            (request.voiceName ?: requestedVoiceName)?.let { TtsModelSpec.parseVoiceName(it) }
+        }
 
         val defaultLang = requestVoiceParsed?.first
             ?: TtsLanguage.fromCode(request.language)
