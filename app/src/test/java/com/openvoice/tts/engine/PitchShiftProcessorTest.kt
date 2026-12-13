@@ -107,4 +107,23 @@ class PitchShiftProcessorTest {
         val upsampled = PitchShiftProcessor.resamplePcm16Le(pcm, fromSampleRate = 22050, toSampleRate = 44100)
         assertEquals(pcm.size * 2, upsampled.size)
     }
+
+    @Test
+    fun `trimEdgeSilence removes faint post-period breath floor tail cleanly`() {
+        val sampleRate = 44100
+        val speech = sineWave(220.0, sampleRate, 0.15)
+        // Simulate 400ms of faint vocoder floor noise (0.006 peak) emitted after period-ended text
+        val breathTail = FloatArray((sampleRate * 0.4).toInt()) { idx ->
+            if (idx % 37 == 0) 0.006f else 0.001f
+        }
+        val trimmed = PitchShiftProcessor.trimEdgeSilence(
+            samples = speech + breathTail,
+            sampleRate = sampleRate,
+            leadingKeepMs = 15,
+            trailingKeepMs = 8,
+        )
+        // Expected length ~= speech (150ms) + 8ms (~7000 samples << 24255 raw)
+        assertTrue(trimmed.size < speech.size + (sampleRate * 0.03).toInt())
+        assertTrue(trimmed.size >= speech.size)
+    }
 }

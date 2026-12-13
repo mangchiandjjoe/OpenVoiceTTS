@@ -35,9 +35,10 @@ class SherpaTtsEngine {
     private var loadedModelId: String? = null
     private var loadedThreads: Int = -1
     private var activeTts: OfflineTts? = null
+    private var activeSampleRate: Int = 22050
 
     val currentSampleRate: Int
-        get() = synchronized(lock) { activeTts?.sampleRate() ?: 22050 }
+        get() = synchronized(lock) { activeSampleRate }
 
     /**
      * Ensures the requested [spec] in [modelDir] is loaded into memory.
@@ -49,7 +50,7 @@ class SherpaTtsEngine {
                 return activeTts!!.sampleRate()
             }
 
-            releaseLocked()
+            releaseSherpaLocked()
 
             val config = buildConfig(spec, modelDir, numThreads.coerceIn(1, 4))
             Log.i(TAG, "Loading Sherpa-ONNX model '${spec.id}' (${spec.engineType}) from ${modelDir.absolutePath}")
@@ -57,7 +58,8 @@ class SherpaTtsEngine {
             activeTts = tts
             loadedModelId = spec.id
             loadedThreads = numThreads
-            return tts.sampleRate()
+            activeSampleRate = tts.sampleRate()
+            return activeSampleRate
         }
     }
 
@@ -78,8 +80,9 @@ class SherpaTtsEngine {
 
         synchronized(lock) {
             val sampleRate = ensureLoaded(spec, modelDir, options.numThreads)
-            val tts = activeTts ?: error("OfflineTts failed to initialize for ${spec.id}")
             if (cancelled.get()) return
+
+            val tts = activeTts ?: error("OfflineTts failed to initialize for ${spec.id}")
 
             onStart(sampleRate)
 
@@ -121,6 +124,7 @@ class SherpaTtsEngine {
             }
 
             val normalizedText = normalizePunctuation(text)
+            if (normalizedText.isBlank()) return
 
             when (spec.engineType) {
                 TtsEngineType.SUPERTONIC -> {
@@ -154,11 +158,11 @@ class SherpaTtsEngine {
 
     fun release() {
         synchronized(lock) {
-            releaseLocked()
+            releaseSherpaLocked()
         }
     }
 
-    private fun releaseLocked() {
+    private fun releaseSherpaLocked() {
         try {
             activeTts?.release()
         } catch (t: Throwable) {
@@ -281,20 +285,28 @@ class SherpaTtsEngine {
         error("Required model file not found in ${root.absolutePath}. Looked for: ${candidates.joinToString()}")
     }
 
-    private fun normalizePunctuation(text: String): String {
+    internal fun normalizePunctuation(text: String): String {
+        // Strip non-spoken quotation marks so sentences ending in `."` or `"` match `.` prosody/pauses.
         return text
-            .replace('\u201C', '"')
-            .replace('\u201D', '"')
+            .replace('\u201C', ' ')
+            .replace('\u201D', ' ')
+            .replace('"', ' ')
+            .replace('\u300C', ' ')
+            .replace('\u300D', ' ')
+            .replace('\u300E', ' ')
+            .replace('\u300F', ' ')
             .replace('\u2018', '\'')
             .replace('\u2019', '\'')
             .replace("……", "...")
             .replace("…", "...")
             .replace('\u2014', '-')
             .replace('\u2013', '-')
+            .replace(MULTI_SPACE_REGEX, " ")
             .trim()
     }
 
     companion object {
         private const val TAG = "SherpaTtsEngine"
+        private val MULTI_SPACE_REGEX = Regex("\\s{2,}")
     }
 }

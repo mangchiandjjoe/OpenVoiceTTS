@@ -104,7 +104,9 @@ class OpenVoiceTtsService : TextToSpeechService() {
         val voices = mutableListOf<Voice>()
         for (model in installedModels) {
             val quality = when (model.engineType) {
-                TtsEngineType.SUPERTONIC, TtsEngineType.KOKORO -> Voice.QUALITY_HIGH
+                TtsEngineType.SUPERTONIC,
+                TtsEngineType.KOKORO,
+                -> Voice.QUALITY_HIGH
                 TtsEngineType.VITS_PIPER, TtsEngineType.VITS_MIMIC3 -> Voice.QUALITY_NORMAL
             }
             for (language in model.languages) {

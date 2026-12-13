@@ -33,13 +33,35 @@ object PitchShiftProcessor {
         sampleRate: Int,
         leadingKeepMs: Int = 25,
         trailingKeepMs: Int = 45,
-        threshold: Float = 0.004f,
+        threshold: Float = 0.012f,
     ): FloatArray {
         if (samples.isEmpty() || sampleRate <= 0) return samples
 
+        var maxAbs = 0f
+        for (s in samples) {
+            val a = kotlin.math.abs(s)
+            if (a > maxAbs) maxAbs = a
+        }
+        if (maxAbs <= threshold * 0.25f) return samples
+
+        // Use an 8 ms RMS energy window so sparse post-period vocoder breath/floor noise
+        // cannot hold `lastActive` far past actual speech end.
+        val win = max(1, (sampleRate * 0.008f).roundToInt()).coerceAtMost(samples.size)
+        val sqPrefix = DoubleArray(samples.size + 1)
+        for (i in samples.indices) {
+            val v = samples[i].toDouble()
+            sqPrefix[i + 1] = sqPrefix[i] + v * v
+        }
+
+        val rmsThreshold = min(threshold, maxAbs * 0.25f).toDouble()
+        val rmsThreshSq = rmsThreshold * rmsThreshold
+        val spikeThreshold = max(threshold * 2f, 0.025f)
+
         var firstActive = -1
         for (i in samples.indices) {
-            if (kotlin.math.abs(samples[i]) > threshold) {
+            val wEnd = min(samples.size, i + win)
+            val meanSq = (sqPrefix[wEnd] - sqPrefix[i]) / (wEnd - i)
+            if (meanSq >= rmsThreshSq || kotlin.math.abs(samples[i]) > spikeThreshold) {
                 firstActive = i
                 break
             }
@@ -48,7 +70,9 @@ object PitchShiftProcessor {
 
         var lastActive = firstActive
         for (i in samples.indices.reversed()) {
-            if (kotlin.math.abs(samples[i]) > threshold) {
+            val wStart = max(0, i - win + 1)
+            val meanSq = (sqPrefix[i + 1] - sqPrefix[wStart]) / (i + 1 - wStart)
+            if (meanSq >= rmsThreshSq || kotlin.math.abs(samples[i]) > spikeThreshold) {
                 lastActive = i
                 break
             }

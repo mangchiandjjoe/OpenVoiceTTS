@@ -115,7 +115,7 @@ tasks.register("downloadSherpaOnnxAar") {
         conn.setRequestProperty("User-Agent", "OpenVoiceTTS-Gradle")
         val json = conn.inputStream.bufferedReader().use { it.readText() }
 
-        val regex = Regex("\"browser_download_url\"\\s*:\\s*\"(https://github\\.com/k2-fsa/sherpa-onnx/releases/download/[^\"/]+/sherpa-onnx-[0-9]+\\.[0-9]+\\.[0-9]+\\.aar)\"")
+        val regex = Regex("\"browser_download_url\"\\s*:\\s*\"(https://github\\.com/k2-fsa/sherpa-onnx/releases/download/[^\"/]+/sherpa-onnx-static-link-onnxruntime-[0-9]+\\.[0-9]+\\.[0-9]+\\.aar)\"")
         val aarUrl = regex.find(json)?.groupValues?.get(1)
             ?: error(
                 "Could not locate a prebuilt .aar asset in the latest GitHub release. " +

@@ -13,7 +13,7 @@ data class TextSegment(
  */
 object TextSegmenter {
 
-    private val SENTENCE_SPLIT_REGEX = Regex("(?<=[.!?。！？\\n])\\s+")
+    private val SENTENCE_SPLIT_REGEX = Regex("(?<=[.!?。！？][\"”'’)\\]]{0,2}|\\n)\\s+")
 
     fun segment(
         rawText: String,

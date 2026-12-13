@@ -37,4 +37,23 @@ class TextSegmenterTest {
         assertEquals(TtsLanguage.KO, TextSegmenter.detectPrimaryLanguage("한국어 문장입니다"))
         assertEquals(TtsLanguage.EN, TextSegmenter.detectPrimaryLanguage("Hello Android TTS"))
     }
+
+    @Test
+    fun `splits sentences ending with period-plus-quote identically to plain periods`() {
+        val plain = TextSegmenter.segment(
+            rawText = "첫 번째 문장입니다. 두 번째 문장입니다.",
+            defaultLanguage = TtsLanguage.KO,
+            autoDetectMixedLanguage = false,
+        )
+        val quoted = TextSegmenter.segment(
+            rawText = "\"첫 번째 문장입니다.\" “두 번째 문장입니다.”",
+            defaultLanguage = TtsLanguage.KO,
+            autoDetectMixedLanguage = false,
+        )
+
+        assertEquals(2, plain.size)
+        assertEquals(2, quoted.size)
+        assertEquals("\"첫 번째 문장입니다.\"", quoted[0].text)
+        assertEquals("“두 번째 문장입니다.”", quoted[1].text)
+    }
 }

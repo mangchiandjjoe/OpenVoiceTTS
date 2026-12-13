@@ -57,7 +57,7 @@ class ModelDownloadManager(
 
     private val okHttp = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(300, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
